@@ -2,7 +2,7 @@
 """Lightweight live number-plate GUI for the Raspberry Pi Dashcam.
 
 Run from the Dashcam project root:
-    QT_QPA_PLATFORM=xcb ./venv/bin/python -m number_plate.number_plate_live_gui --camera csi
+    QT_QPA_PLATFORM=xcb ./venv/bin/python -m features_later.number_plate.number_plate_live_gui --camera csi
 
 The camera preview stays in the main thread. YOLO/EasyOCR run in one worker
 thread on selected frames, so a slow inference cycle does not freeze the GUI.

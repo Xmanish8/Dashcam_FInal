@@ -29,8 +29,8 @@ import onnxruntime as ort
 from picamera2 import Picamera2
 from libcamera import controls
 
-ROOT = Path(__file__).resolve().parent
-DEFAULT_MODEL = ROOT / "best.onnx"
+PROJECT_ROOT = Path(__file__).resolve().parents[5]
+DEFAULT_MODEL = PROJECT_ROOT / "assets" / "models" / "traffic_lights" / "best.onnx"
 
 CAM_W, CAM_H = 640, 480
 CAM_FPS = 25

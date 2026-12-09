@@ -2,7 +2,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from number_plate.number_plate_module import NumberPlateRecognizer
+from .number_plate_module import NumberPlateRecognizer
 
 ROOT = Path(__file__).resolve().parent
 MODEL = ROOT / "weights" / "numberplate_best.pt"

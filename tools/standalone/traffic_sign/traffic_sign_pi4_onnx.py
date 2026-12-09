@@ -25,7 +25,8 @@ import onnxruntime as ort
 from picamera2 import Picamera2
 
 ROOT = Path(__file__).resolve().parent
-MODEL = ROOT / "best.onnx"
+PROJECT_ROOT = ROOT.parents[2]
+MODEL = PROJECT_ROOT / "assets" / "models" / "traffic_lights" / "best.onnx"
 
 CAM_W, CAM_H = 640, 480
 CAM_FPS = 25

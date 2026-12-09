@@ -19,6 +19,7 @@ import numpy as np
 import time
 import threading
 from collections import deque
+from pathlib import Path
 
 from ultralytics import YOLO
 from picamera2 import Picamera2
@@ -32,8 +33,9 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
 # ============================================================
 # 1. MODEL PATHS  (NCNN folder first -> ONNX fallback)
 # ============================================================
-NCNN_DIR  = "/home/soham/Dashcam/best_ncnn_model"   # from: yolo export model=best.pt format=ncnn imgsz=320
-ONNX_PATH = "/home/soham/Dashcam/best.onnx"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+NCNN_DIR = str(PROJECT_ROOT / "assets" / "models" / "segmentation" / "ncnn")
+ONNX_PATH = str(PROJECT_ROOT / "assets" / "models" / "segmentation" / "onnx" / "best.onnx")
 
 if os.path.isdir(NCNN_DIR):
     WEIGHTS_PATH = NCNN_DIR

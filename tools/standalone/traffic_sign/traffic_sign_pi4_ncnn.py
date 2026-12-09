@@ -22,7 +22,8 @@ import numpy as np
 import ncnn
 from picamera2 import Picamera2
 
-MODEL_DIR = Path(__file__).resolve().parent / "best_ncnn_model"
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+MODEL_DIR = PROJECT_ROOT / "assets" / "models" / "traffic_lights" / "ncnn"
 PARAM = str(MODEL_DIR / "model.ncnn.param")
 BIN = str(MODEL_DIR / "model.ncnn.bin")
 

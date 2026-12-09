@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Integrated four-module ADAS runner for Raspberry Pi 4.
+"""Integrated road-facing and driver-facing ADAS runner for Raspberry Pi 4.
 
 Road-facing CSI camera:
   - YOLO11n-seg NCNN: lane masks + vehicle/person boxes
   - Traffic-light YOLO ONNX
-  - Number-plate YOLO + lightweight EasyOCR
 
 Driver-facing USB camera:
   - BlazeFace + Face Mesh ONNX drowsiness estimation
 
-The parking model is deliberately not imported or run.
+Parking and number-plate recognition remain outside this application.
 
-Run from the Dashcam project root:
-  QT_QPA_PLATFORM=xcb ./venv/bin/python adas_integrated.py
+Run from the repository root with ``PYTHONPATH=src``:
+  QT_QPA_PLATFORM=xcb ./venv/bin/python -m dashcam.app
 
 Keys: q = quit, s = save one annotated screenshot.
 """
@@ -36,14 +35,16 @@ os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 import cv2
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent
-
-SEGMENTATION_DIR = ROOT / "best_ncnn_model"
-TRAFFIC_MODEL = ROOT / "Traffic_SIGN" / "best.onnx"
-PLATE_MODEL = ROOT / "number_plate" / "weights" / "numberplate_best.pt"
-DMS_BACKEND = ROOT / "drowsiness_detection" / "face_mesh_onnx"
-DMS_DETECT_MODEL = DMS_BACKEND / "weights" / "face_detection_short_range.onnx"
-DMS_MESH_MODEL = DMS_BACKEND / "weights" / "face_mesh_Nx3x192x192.onnx"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SEGMENTATION_DIR = PROJECT_ROOT / "assets" / "models" / "segmentation" / "ncnn"
+TRAFFIC_MODEL = PROJECT_ROOT / "assets" / "models" / "traffic_lights" / "best.onnx"
+DMS_BACKEND = (
+    Path(__file__).resolve().parent
+    / "features" / "driver" / "drowsiness" / "face_mesh_onnx"
+)
+DMS_WEIGHTS = PROJECT_ROOT / "assets" / "models" / "drowsiness"
+DMS_DETECT_MODEL = DMS_WEIGHTS / "face_detection_short_range.onnx"
+DMS_MESH_MODEL = DMS_WEIGHTS / "face_mesh_Nx3x192x192.onnx"
 
 DMS_LEFT_EYE = (33, 133, 160, 144, 158, 153)
 DMS_RIGHT_EYE = (362, 263, 387, 373, 385, 380)
@@ -61,10 +62,8 @@ class SharedState:
         self.results: dict[str, Any] = {
             "seg": [],
             "traffic": [],
-            "plates": [],
             "seg_ms": 0.0,
             "traffic_ms": 0.0,
-            "plate_ms": 0.0,
             "errors": {},
             "last_update": {},
         }
@@ -95,10 +94,9 @@ class SharedState:
         with self.result_lock:
             self.results[key] = value
             if elapsed_ms is not None:
-                self.results[f"{key[:-1] if key == 'plates' else key}_ms"] = elapsed_ms
+                self.results[f"{key}_ms"] = elapsed_ms
             self.results["last_update"][key] = time.monotonic()
-            error_key = "plate" if key == "plates" else key
-            self.results["errors"].pop(error_key, None)
+            self.results["errors"].pop(key, None)
 
     def set_error(self, key: str, message: str) -> None:
         with self.result_lock:
@@ -109,10 +107,8 @@ class SharedState:
             return {
                 "seg": list(self.results["seg"]),
                 "traffic": list(self.results["traffic"]),
-                "plates": list(self.results["plates"]),
                 "seg_ms": float(self.results["seg_ms"]),
                 "traffic_ms": float(self.results["traffic_ms"]),
-                "plate_ms": float(self.results["plate_ms"]),
                 "errors": dict(self.results["errors"]),
                 "last_update": dict(self.results["last_update"]),
             }
@@ -127,27 +123,21 @@ class RoadInferenceWorker(threading.Thread):
         stop_event: threading.Event,
         seg_period: float,
         traffic_period: float,
-        plate_period: float,
         enable_seg: bool,
         enable_traffic: bool,
-        enable_plate: bool,
     ) -> None:
         super().__init__(name="road-model-worker", daemon=True)
         self.state = state
         self.stop_event = stop_event
         self.seg_period = max(0.05, seg_period)
         self.traffic_period = max(0.1, traffic_period)
-        self.plate_period = max(0.25, plate_period)
         self.enable_seg = enable_seg
         self.enable_traffic = enable_traffic
-        self.enable_plate = enable_plate
 
         self.seg_net = None
         self.seg_core = None
         self.traffic_detector = None
         self.traffic_draw = None
-        self.plate_recognizer = None
-        self.plate_draw = None
 
     def _load_segmentation(self) -> None:
         if not self.enable_seg:
@@ -160,7 +150,9 @@ class RoadInferenceWorker(threading.Thread):
             )
 
         import ncnn
-        self.seg_core = importlib.import_module("adas_native_ncnn_optimized")
+        self.seg_core = importlib.import_module(
+            "dashcam.features.road.segmentation.adas_native_ncnn_optimized"
+        )
         self.seg_core.NCNN_DIR = str(SEGMENTATION_DIR)
         self.seg_core.ncnn = ncnn
 
@@ -196,43 +188,12 @@ class RoadInferenceWorker(threading.Thread):
         if not TRAFFIC_MODEL.is_file():
             raise FileNotFoundError(f"Traffic-light ONNX model missing: {TRAFFIC_MODEL}")
 
-        traffic_mod = importlib.import_module("Traffic_SIGN.traffic_sign_pi4_onnx_prod")
+        traffic_mod = importlib.import_module(
+            "dashcam.features.road.traffic_lights.traffic_sign_pi4_onnx_prod"
+        )
         self.traffic_detector = traffic_mod.Detector(TRAFFIC_MODEL)
         self.traffic_draw = traffic_mod.draw
         print(f"[READY] Traffic-light detector: {TRAFFIC_MODEL}", flush=True)
-
-    def _load_plate(self) -> None:
-        if not self.enable_plate:
-            return
-        if not PLATE_MODEL.is_file():
-            raise FileNotFoundError(f"Number-plate YOLO weights missing: {PLATE_MODEL}")
-
-        # PyTorch is restricted to one intra/inter-op thread on the Pi.
-        import torch
-        torch.set_num_threads(1)
-        try:
-            torch.set_num_interop_threads(1)
-        except RuntimeError:
-            pass
-
-        from number_plate.number_plate_live_gui import LightweightNumberPlateRecognizer
-        from number_plate.number_plate_module import NumberPlateRecognizer
-
-        self.plate_recognizer = LightweightNumberPlateRecognizer(
-            model_path=PLATE_MODEL,
-            confidence=0.15,
-            imgsz=416,
-            frame_interval=1,  # this worker applies a wall-clock interval
-            use_tiling=False,
-            max_plates_per_frame=1,
-            history_size=4,
-            stable_votes=2,
-            track_ttl_seconds=3.0,
-            device="cpu",
-            ocr_interval_seconds=2.0,
-        )
-        self.plate_draw = NumberPlateRecognizer.draw
-        print(f"[READY] Number-plate YOLO + lightweight OCR: {PLATE_MODEL}", flush=True)
 
     def _infer_segmentation(self, frame_bgr: np.ndarray) -> tuple[list, float]:
         started = time.perf_counter()
@@ -249,11 +210,10 @@ class RoadInferenceWorker(threading.Thread):
         return payload, (time.perf_counter() - started) * 1000.0
 
     def run(self) -> None:
-        # Initialise separately so one missing model does not disable the other road models.
+        # Initialise separately so one missing model does not disable the other road model.
         for key, loader in (
             ("seg", self._load_segmentation),
             ("traffic", self._load_traffic),
-            ("plate", self._load_plate),
         ):
             try:
                 loader()
@@ -262,7 +222,7 @@ class RoadInferenceWorker(threading.Thread):
                 self.state.set_error(key, message)
                 print(f"[MODEL DISABLED] {key}: {message}", file=sys.stderr, flush=True)
 
-        next_seg = next_traffic = next_plate = 0.0
+        next_seg = next_traffic = 0.0
         last_seq = -1
         while not self.stop_event.is_set():
             seq, frame = self.state.get_frame()
@@ -292,18 +252,6 @@ class RoadInferenceWorker(threading.Thread):
                 except Exception as exc:
                     self.state.set_error("traffic", f"{type(exc).__name__}: {exc}")
                 next_traffic = time.monotonic() + self.traffic_period
-
-            if self.plate_recognizer is not None and now >= next_plate:
-                try:
-                    detections = self.plate_recognizer.process_frame(frame)
-                    self.state.update_result(
-                        "plates", detections,
-                        self.plate_recognizer.last_inference_seconds * 1000.0,
-                    )
-                except Exception as exc:
-                    self.state.set_error("plate", f"{type(exc).__name__}: {exc}")
-                next_plate = time.monotonic() + self.plate_period
-
 
 class DriverDrowsinessWorker(threading.Thread):
     """USB driver-camera capture + ONNX EAR monitoring, kept off the road GUI loop."""
@@ -533,8 +481,11 @@ class DriverDrowsinessWorker(threading.Thread):
 
 
 def draw_segmentation(frame: np.ndarray, payload: list) -> None:
-    names = getattr(importlib.import_module("adas_native_ncnn_optimized"), "class_names", {})
-    colors = getattr(importlib.import_module("adas_native_ncnn_optimized"), "class_colors", {})
+    segmentation = importlib.import_module(
+        "dashcam.features.road.segmentation.adas_native_ncnn_optimized"
+    )
+    names = getattr(segmentation, "class_names", {})
+    colors = getattr(segmentation, "class_colors", {})
     lane_classes = {2, 5}
 
     for cls, pts_raw, score in payload:
@@ -563,10 +514,9 @@ def draw_panel(frame: np.ndarray, state: SharedState, results: dict[str, Any]) -
     lines = [
         f"SEG {results['seg_ms']:.0f}ms" if "seg" not in results["errors"] else "SEG ERROR",
         f"TRAFFIC {results['traffic_ms']:.0f}ms" if "traffic" not in results["errors"] else "TRAFFIC ERROR",
-        f"PLATE {results['plate_ms']:.0f}ms" if "plate" not in results["errors"] else "PLATE ERROR",
     ]
     panel_w = min(w - 20, 310)
-    panel_h = 74
+    panel_h = 54
     x0, y0 = 10, h - panel_h - 8
     roi = frame[y0:y0 + panel_h, x0:x0 + panel_w]
     if roi.size:
@@ -609,7 +559,7 @@ def draw_panel(frame: np.ndarray, state: SharedState, results: dict[str, Any]) -
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Integrated ADAS: segmentation + traffic lights + number plates + drowsiness"
+        description="Integrated ADAS: road segmentation, traffic lights, and driver drowsiness"
     )
     parser.add_argument("--driver-device", default="/dev/video0",
                         help="Driver-facing USB camera node (default: /dev/video0)")
@@ -617,13 +567,10 @@ def parse_args() -> argparse.Namespace:
                         help="Disable the driver-facing drowsiness camera/model")
     parser.add_argument("--no-seg", action="store_true", help="Disable lane/vehicle NCNN segmentation")
     parser.add_argument("--no-traffic", action="store_true", help="Disable traffic-light ONNX detector")
-    parser.add_argument("--no-plate", action="store_true", help="Disable number-plate YOLO/OCR")
     parser.add_argument("--seg-period", type=float, default=0.25,
                         help="Seconds between lane/vehicle inference runs")
     parser.add_argument("--traffic-period", type=float, default=0.8,
                         help="Seconds between traffic-light inference runs")
-    parser.add_argument("--plate-period", type=float, default=2.5,
-                        help="Seconds between number-plate inference runs")
     parser.add_argument("--dms-period", type=float, default=0.25,
                         help="Seconds between driver face/mesh inference runs")
     parser.add_argument("--width", type=int, default=640)
@@ -640,7 +587,6 @@ def main() -> int:
     enabled = [
         not args.no_seg,
         not args.no_traffic,
-        not args.no_plate,
         not args.no_dms,
     ]
     if not any(enabled):
@@ -663,10 +609,8 @@ def main() -> int:
         state, stop_event,
         seg_period=args.seg_period,
         traffic_period=args.traffic_period,
-        plate_period=args.plate_period,
         enable_seg=not args.no_seg,
         enable_traffic=not args.no_traffic,
-        enable_plate=not args.no_plate,
     )
     driver_worker = None
     if not args.no_dms:
@@ -690,8 +634,8 @@ def main() -> int:
 
     print("\nINTEGRATED ADAS RUNNING", flush=True)
     print("Road camera: CSI | Driver camera:", "disabled" if args.no_dms else args.driver_device, flush=True)
-    print("Models: lane/vehicle segmentation + traffic light + number plate/OCR + drowsiness", flush=True)
-    print("Parking model: NOT INCLUDED", flush=True)
+    print("Models: lane/vehicle segmentation + traffic-light detection + drowsiness", flush=True)
+    print("Parking and number-plate features are not started by this runner.", flush=True)
     print("Press Q to quit; S saves a manual screenshot.\n", flush=True)
 
     frame_count = 0
@@ -715,13 +659,11 @@ def main() -> int:
 
             draw_segmentation(output, results["seg"])
             if results["traffic"]:
-                traffic_mod = sys.modules.get("Traffic_SIGN.traffic_sign_pi4_onnx_prod")
+                traffic_mod = sys.modules.get(
+                    "dashcam.features.road.traffic_lights.traffic_sign_pi4_onnx_prod"
+                )
                 if traffic_mod is not None:
                     traffic_mod.draw(output, results["traffic"])
-            if results["plates"]:
-                from number_plate.number_plate_module import NumberPlateRecognizer
-                NumberPlateRecognizer.draw(output, results["plates"])
-
             draw_panel(output, state, results)
 
             now = time.monotonic()
@@ -734,13 +676,13 @@ def main() -> int:
                         (255, 255, 255), 1, cv2.LINE_AA)
 
             if not args.headless:
-                cv2.imshow("ADAS Integrated | 4 Models (Parking Excluded)", output)
+                cv2.imshow("ADAS Integrated | Road + Driver", output)
                 key = cv2.waitKey(1) & 0xFF
                 if key in (ord("q"), ord("Q"), 27):
                     break
                 if key in (ord("s"), ord("S")):
                     stamp = time.strftime("%Y%m%d_%H%M%S")
-                    out_path = ROOT / f"adas_integrated_{stamp}.jpg"
+                    out_path = PROJECT_ROOT / f"adas_integrated_{stamp}.jpg"
                     cv2.imwrite(str(out_path), output)
                     print(f"Screenshot saved: {out_path}", flush=True)
             else:
@@ -754,8 +696,7 @@ def main() -> int:
                 print(
                     f"camera={report_frames / dt:.1f} FPS | "
                     f"seg={results['seg_ms']:.0f}ms | "
-                    f"traffic={results['traffic_ms']:.0f}ms | "
-                    f"plate={results['plate_ms']:.0f}ms | DMS={dms_state} | "
+                    f"traffic={results['traffic_ms']:.0f}ms | DMS={dms_state} | "
                     f"errors={list(errors.keys())}",
                     flush=True,
                 )

@@ -1,82 +1,49 @@
-# Number-plate module for the Raspberry Pi Dashcam
+# Raspberry Pi 4 ADAS Dashcam
 
-This package is adapted from the uploaded `final.ipynb` and its YOLO checkpoint.
+This repository contains prototype software and model assets for a Raspberry Pi 4
+dashcam. The current integrated runner combines road-facing segmentation and
+traffic-light detection with a separate USB-camera drowsiness worker. It is not
+production-ready and has not been validated on the target Pi in this restructuring
+task.
 
-## Files
+## Current layout
 
-- `number_plate_module.py`: live-frame detector and OCR module.
-- `weights/numberplate_best.pt`: uploaded YOLOv8 plate detector.
+- `src/dashcam/app.py` — current integrated prototype.
+- `src/dashcam/features/road/` — segmentation and traffic-light code.
+- `src/dashcam/features/driver/drowsiness/` — DMS prototype and ONNX backend.
+- `src/dashcam/features/parking/parking_live_gui.py` — preserved standalone
+  parking GUI; it currently owns its own camera and is not integrated into the
+  app.
+- `assets/models/` — preserved model exports and weights, including required
+  parking weights.
+- `features_later/number_plate/` — complete number-plate source and assets,
+  intentionally not imported or started by the integrated runner.
+- `tools/standalone/` and `experiments/notebooks/` — diagnostic scripts and
+  notebooks.
+- `archive/legacy/` — prior pipeline and its checkpoints.
+- `docs/` — setup, camera, model-asset, and troubleshooting notes.
 
-## Notebook logic retained
+## Run the integrated prototype
 
-- YOLO plate detector with confidence threshold 0.15 and NMS IoU 0.45 by default.
-- Optional 2x2 overlapping tiling (disabled by default for Raspberry Pi 4 CPU load).
-- EasyOCR English reader, CPU mode.
-- Three plate-crop variants: grayscale, adaptive threshold, and sharpened.
-- The notebook's Indian plate-template correction and unresolved-position reporting.
-- PaddleOCR and EDSR super-resolution are not enabled because the final notebook cell sets both flags to false.
-
-## Install
-
-Use the existing Dashcam virtual environment. First check whether EasyOCR is already present:
-
-```bash
-cd ~/Dashcam
-./venv/bin/python -m pip show easyocr
-```
-
-If it is not installed, install it in that environment:
-
-```bash
-./venv/bin/python -m pip install easyocr
-```
-
-EasyOCR may download its English recognition model the first time the reader is created. Do that once while the Pi has internet access; subsequent inference can use the cached model offline.
-
-After installation, run the package smoke test:
+On the Raspberry Pi, from the repository root, with the needed Python packages
+and model assets already available:
 
 ```bash
-./venv/bin/python number_plate/check_number_plate.py
+PYTHONPATH=src QT_QPA_PLATFORM=xcb python3 -m dashcam.app
 ```
 
-This verifies loading and a dummy-frame cycle; it does not measure recognition accuracy.
+The existing preview supports `Q`/`Esc` to quit and `S` to save a screenshot.
+The runner does not yet provide the requested three-control GUI or Parking
+activation with `P`. Parking remains a standalone diagnostic application until
+camera ownership and mode behavior are designed.
 
-## Shared-camera integration
+See [docs/setup-pi4.md](docs/setup-pi4.md), [docs/camera-setup.md](docs/camera-setup.md),
+[docs/model-assets.md](docs/model-assets.md), and
+[docs/troubleshooting.md](docs/troubleshooting.md) before deployment.
 
-The module deliberately does not open `/dev/video*` or create a second Picamera2 instance. Call it with the BGR frame already captured by the road-facing camera.
+## Project scope
 
-```python
-from number_plate.number_plate_module import NumberPlateRecognizer
-
-plate_reader = NumberPlateRecognizer(
-    model_path="number_plate/weights/numberplate_best.pt",
-    confidence=0.15,
-    imgsz=960,
-    frame_interval=15,
-    use_tiling=False,
-    max_plates_per_frame=2,
-)
-
-# Inside the existing road-camera loop:
-plate_events = plate_reader.process_frame(road_frame_bgr, frame_index)
-plate_reader.draw(road_frame_bgr, plate_events)
-
-for plate in plate_events:
-    if plate["text"]:
-        print(
-            plate["text"],
-            "stable=", plate["stable"],
-            "det=", round(plate["detection_confidence"], 2),
-            "ocr=", round(plate["ocr_confidence"], 2),
-        )
-```
-
-`road_frame_bgr` must be the same OpenCV BGR frame used by the other road-facing modules.
-
-## Raspberry Pi tuning
-
-Start with the defaults above: one whole-frame detector pass every 15 frames, 960-pixel inference size, at most two OCR crops per selected frame. These are conservative starting settings, not benchmarked performance claims.
-
-If distant plates are missed, test `imgsz=1280` and/or `use_tiling=True` on recorded frames first. Tiling performs up to five detector passes on each selected frame and is likely to cost substantially more CPU time.
-
-The module returns `[]` on frames where it skips detection. It returns fresh detection/OCR results on scheduled frames. It does not make decisions, store plate logs, or claim a plate is legally verified. The `stable` flag means the same OCR text was observed repeatedly for an associated box; it is not proof that the text is correct.
+The first integrated application excludes number-plate detection/OCR. Its
+complete package and weights are preserved under `features_later/number_plate/`
+for later work. Parking source and weights remain in the repository under
+`src/dashcam/features/parking/` and `assets/models/parking/`.

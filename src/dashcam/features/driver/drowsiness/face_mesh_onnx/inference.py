@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import os
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -50,11 +51,15 @@ from models.tessellation import (
 MESH_COLOR, POINT_COLOR = (230, 230, 60), (0, 209, 255)  # BGR (cyan mesh, amber points)
 IRIS_COLOR = (60, 60, 255)  # BGR red, so the iris points stand out from the mesh
 FACE_ANCHORS = _generate_face_anchors()
+WEIGHTS = (
+    Path(__file__).resolve().parents[6]
+    / 'assets' / 'models' / 'drowsiness'
+)
 
 # name -> (net class, checkpoint, input resolution)
 LANDMARK_MODELS = {
-    'mesh': (FaceMeshNet, 'weights/face_mesh_192x192.pt', 192),
-    'landmarker': (FaceLandmarkerNet, 'weights/face_landmarker_256x256.pt', 256),
+    'mesh': (FaceMeshNet, str(WEIGHTS / 'face_mesh_192x192.pt'), 192),
+    'landmarker': (FaceLandmarkerNet, str(WEIGHTS / 'face_landmarker_256x256.pt'), 256),
 }
 
 
@@ -80,7 +85,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--detector-weights',
         type=str,
-        default='weights/face_detection_short_range.pt',
+        default=str(WEIGHTS / 'face_detection_short_range.pt'),
         help='BlazeFaceNet .pt',
     )
     parser.add_argument(

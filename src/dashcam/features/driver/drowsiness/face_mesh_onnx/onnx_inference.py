@@ -5,6 +5,7 @@
 import argparse
 import os
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -17,6 +18,10 @@ from models import (
 )
 from models.tessellation import IRIS_LEFT, IRIS_RIGHT, NUM_MESH_LANDMARKS
 
+WEIGHTS = (
+    Path(__file__).resolve().parents[6]
+    / 'assets' / 'models' / 'drowsiness'
+)
 MESH_COLOR, POINT_COLOR = (230, 230, 60), (0, 209, 255)  # BGR (cyan mesh, amber points)
 IRIS_COLOR = (60, 60, 255)  # BGR red, so the iris points stand out from the mesh
 
@@ -36,13 +41,13 @@ def parse_args() -> argparse.Namespace:
         '-m',
         '--model',
         type=str,
-        default='weights/face_mesh_Nx3x192x192.onnx',
+        default=str(WEIGHTS / 'face_mesh_Nx3x192x192.onnx'),
         help='Path to the Face Mesh ONNX model',
     )
     parser.add_argument(
         '--blazeface-model',
         type=str,
-        default='weights/face_detection_short_range.onnx',
+        default=str(WEIGHTS / 'face_detection_short_range.onnx'),
         help='Path to the BlazeFace short-range detector ONNX model',
     )
     parser.add_argument(

@@ -43,13 +43,17 @@ import multiprocessing as mp
 from multiprocessing import shared_memory
 from collections import deque
 from queue import Empty
+from pathlib import Path
 
 
 # ============================================================
 # 0. MODEL / SPEED SETTINGS
 # ============================================================
 
-NCNN_DIR = "/home/soham/Dashcam/best_ncnn_model"
+NCNN_DIR = str(
+    Path(__file__).resolve().parents[5]
+    / "assets" / "models" / "segmentation" / "ncnn"
+)
 
 INFERENCE_SIZE = 320
 CONF_THRESHOLD = 0.25

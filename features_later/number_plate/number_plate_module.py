@@ -165,7 +165,7 @@ class NumberPlateRecognizer:
 
     Typical use:
         plates = NumberPlateRecognizer(
-            model_path="number_plate/weights/numberplate_best.pt"
+            model_path="features_later/number_plate/weights/numberplate_best.pt"
         )
         ...
         plate_events = plates.process_frame(road_frame_bgr, frame_index)

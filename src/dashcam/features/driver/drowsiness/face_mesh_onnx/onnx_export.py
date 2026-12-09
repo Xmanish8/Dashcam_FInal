@@ -25,7 +25,10 @@ import torch
 
 from models.model import BlazeFaceNet, FaceLandmarkerNet, FaceMeshNet
 
-WEIGHTS = Path(__file__).parent / 'weights'
+WEIGHTS = (
+    Path(__file__).resolve().parents[6]
+    / 'assets' / 'models' / 'drowsiness'
+)
 
 # name -> (net class, checkpoint, input shape, output names, onnx filename)
 MODELS = {

@@ -36,7 +36,8 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import cv2
 import numpy as np
 import time
-import multiprocessing as mp
+import multiprocessing
+from pathlib import Path as mp
 from multiprocessing import shared_memory
 from collections import deque
 from queue import Empty
@@ -46,7 +47,10 @@ from queue import Empty
 # 0. MODEL / SPEED SETTINGS
 # ============================================================
 
-NCNN_DIR = "/home/soham/Dashcam/best_ncnn_model"
+NCNN_DIR = str(
+    Path(__file__).resolve().parents[3]
+    / "assets" / "models" / "segmentation" / "ncnn"
+)
 
 INFERENCE_SIZE = 320
 CONF_THRESHOLD = 0.25

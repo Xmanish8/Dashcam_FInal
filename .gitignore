@@ -48,6 +48,8 @@ captures/
 recordings/
 camera_test_output/
 test_output/
+/hand_frame.jpg
+/adas_integrated_*.jpg
 
 # Python source build directory, not needed in deployment
 /Python-3.11.16/

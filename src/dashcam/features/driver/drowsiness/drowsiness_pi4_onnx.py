@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Pi 4 drowsiness prototype; USB UVC webcam and ONNX Face Mesh.
 
-Requires upstream https://github.com/yakhyo/mediapipe-face-mesh-onnx
-installed as a local folder 'face_mesh_onnx' next to this script,
-with two downloaded ONNX weights in face_mesh_onnx/weights/.
-No torch or mediapipe package is imported.
+The backend source is kept in the adjacent ``face_mesh_onnx`` directory. Its
+ONNX weights are expected under ``assets/models/drowsiness/``.
+No torch or mediapipe package is imported by this runner.
 """
 import argparse
 import sys
@@ -17,8 +16,10 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE / 'face_mesh_onnx'
+PROJECT_ROOT = Path(__file__).resolve().parents[5]
+WEIGHTS = PROJECT_ROOT / 'assets' / 'models' / 'drowsiness'
 if not (BACKEND / 'models' / '__init__.py').is_file():
-    sys.exit('Missing ONNX backend. Run: git clone https://github.com/yakhyo/mediapipe-face-mesh-onnx.git face_mesh_onnx')
+    sys.exit(f'Missing ONNX backend source files under {BACKEND}')
 sys.path.insert(0, str(BACKEND))
 from models import BlazeFace, FaceMesh  # noqa: E402
 
@@ -60,8 +61,8 @@ def main():
     parser.add_argument('--height', type=int, default=480)
     args = parser.parse_args()
 
-    det_path = BACKEND / 'weights' / 'face_detection_short_range.onnx'
-    mesh_path = BACKEND / 'weights' / 'face_mesh_Nx3x192x192.onnx'
+    det_path = WEIGHTS / 'face_detection_short_range.onnx'
+    mesh_path = WEIGHTS / 'face_mesh_Nx3x192x192.onnx'
     for model in (det_path, mesh_path):
         if not model.is_file() or model.stat().st_size < 100000:
             sys.exit(f'Missing or incomplete ONNX model: {model}')

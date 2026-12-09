@@ -3,6 +3,11 @@ from ultralytics import YOLO
 import cv2
 import numpy as np
 import time
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CAPTURE_PATH = PROJECT_ROOT / "hand_frame.jpg"
+MODEL_PATH = PROJECT_ROOT / "assets" / "models" / "segmentation" / "onnx" / "best.onnx"
 
 print("=== HAND FRAME TEST ===")
 
@@ -42,13 +47,10 @@ frame = np.ascontiguousarray(
     dtype=np.uint8
 )
 
-cv2.imwrite(
-    "/home/soham/Dashcam/hand_frame.jpg",
-    frame
-)
+cv2.imwrite(str(CAPTURE_PATH), frame)
 
 print("Saved:")
-print("/home/soham/Dashcam/hand_frame.jpg")
+print(CAPTURE_PATH)
 
 picam2.stop()
 
@@ -58,9 +60,7 @@ print("Camera stopped.")
 # LOAD SAVED IMAGE
 # -------------------------
 
-frame = cv2.imread(
-    "/home/soham/Dashcam/hand_frame.jpg"
-)
+frame = cv2.imread(str(CAPTURE_PATH))
 
 if frame is None:
     raise RuntimeError("Could not load hand_frame.jpg")
@@ -78,10 +78,7 @@ print("Saved frame loaded:", frame.shape)
 
 print("Loading YOLO...")
 
-model = YOLO(
-    "/home/soham/Dashcam/best.onnx",
-    task="segment"
-)
+model = YOLO(str(MODEL_PATH), task="segment")
 
 print("YOLO loaded.")
 

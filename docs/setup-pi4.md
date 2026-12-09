@@ -1,77 +1,62 @@
-# Integrated ADAS runner (parking excluded)
+# Raspberry Pi 4 setup
 
-This runner combines the four requested modules while keeping the original standalone scripts unchanged.
+This document covers the current integrated prototype, not a production
+deployment. It uses CPU-oriented model backends and has not been benchmarked or
+validated on the target hardware as part of this restructuring.
 
-## Modules used
+## Runtime prerequisites
 
-1. **Lane and vehicle segmentation:** the existing native NCNN YOLO11n-seg model in `best_ncnn_model/`. It draws lane contours and object boxes from the same model pass.
-2. **Traffic-light detection:** `Traffic_SIGN/traffic_sign_pi4_onnx_prod.py` with `Traffic_SIGN/best.onnx`.
-3. **Number-plate detection/OCR:** `number_plate/number_plate_module.py` and the lightweight recognizer from `number_plate/number_plate_live_gui.py`, using `number_plate/weights/numberplate_best.pt`.
-4. **Driver drowsiness:** the existing BlazeFace and Face Mesh ONNX models under `drowsiness_detection/face_mesh_onnx/weights/`.
+Use a Raspberry Pi OS image with the matching Picamera2/libcamera stack. The
+project imports OpenCV, NumPy, Picamera2, NCNN, ONNX Runtime, and (for the
+standalone parking and number-plate tools) PyTorch/Ultralytics. Number-plate
+support additionally uses EasyOCR. The repository does not yet provide one
+complete, Pi-validated dependency lock or installation manifest. Resolve
+compatible versions for the chosen Pi OS and Python before deployment; do not
+install a desktop OpenCV wheel that conflicts with the system camera stack.
 
-The **parking model is not imported or started**.
+The DMS backend requirements are listed in
+`src/dashcam/features/driver/drowsiness/face_mesh_onnx/requirements.txt`, but
+they do not describe the complete application dependency set.
 
-## Camera arrangement
+## Model files
 
-- Road-facing CSI camera: one `Picamera2` instance, shared by segmentation, traffic-light detection and number-plate detection.
-- Driver-facing USB camera: used only for drowsiness detection. Default device is `/dev/video0`.
-
-The driver camera must be pointed at the driver's face. A rear-facing or road-facing USB camera will not provide a meaningful drowsiness estimate.
-
-## Expected local model files
-
-These files are intentionally not included in the source bundle; the runner expects the model files you already installed in your project:
+The integrated road models are expected at:
 
 ```text
-best_ncnn_model/model.ncnn.param
-best_ncnn_model/model.ncnn.bin
-Traffic_SIGN/best.onnx
-number_plate/weights/numberplate_best.pt
-drowsiness_detection/face_mesh_onnx/weights/face_detection_short_range.onnx
-drowsiness_detection/face_mesh_onnx/weights/face_mesh_Nx3x192x192.onnx
+assets/models/segmentation/ncnn/model.ncnn.param
+assets/models/segmentation/ncnn/model.ncnn.bin
+assets/models/traffic_lights/best.onnx
 ```
 
-## Run from `~/Dashcam`
+The integrated app also expects two DMS ONNX files under
+`assets/models/drowsiness/`; they are currently missing. See
+`docs/model-assets.md`. Parking and number-plate models are retained separately.
+
+## Launch the current integrated prototype
+
+From the repository root:
 
 ```bash
-cd ~/Dashcam
-QT_QPA_PLATFORM=xcb ./venv/bin/python adas_integrated.py
+PYTHONPATH=src QT_QPA_PLATFORM=xcb python3 -m dashcam.app
 ```
 
-Keys: `Q` or `Esc` quits; `S` saves a manually requested screenshot.
+`--no-dms`, `--no-seg`, and `--no-traffic` disable their respective model
+branches. `--driver-device /dev/videoN` selects another USB V4L2 node.
+`--headless` disables the OpenCV preview. `Q`/`Esc` quits and `S` saves a
+screenshot.
 
-If the driver camera is not connected, run the road models without DMS:
+The app currently provides an OpenCV preview, not the planned three-button
+GUI. Parking remains a separate standalone program; there is no button or `P`
+key activation in this runner. Number-plate detection/OCR is not imported or
+initialized by the app.
+
+## Standalone parking reference
+
+The independent parking GUI can be started for diagnostics with:
 
 ```bash
-QT_QPA_PLATFORM=xcb ./venv/bin/python adas_integrated.py --no-dms
+PYTHONPATH=src python3 -m dashcam.features.parking.parking_live_gui --camera csi
 ```
 
-If the driver camera is a different V4L2 node:
-
-```bash
-QT_QPA_PLATFORM=xcb ./venv/bin/python adas_integrated.py --driver-device /dev/video2
-```
-
-For a first isolated check, the model branches can be disabled individually:
-
-```bash
-./venv/bin/python adas_integrated.py --no-traffic --no-plate --no-dms
-./venv/bin/python adas_integrated.py --no-seg --no-plate --no-dms
-```
-
-## CPU scheduling
-
-The road-facing models execute sequentially in one worker thread, using the newest available frame rather than building a backlog. This prevents NCNN, ONNX Runtime, PyTorch and EasyOCR from all launching road inference at the same instant. Initial intervals are intentionally modest for a Raspberry Pi 4:
-
-- segmentation: 0.25 s
-- traffic light: 0.8 s
-- number plate: 2.5 s (one plate maximum; grayscale OCR is rate-limited to 2 s)
-- drowsiness: 0.25 s on the separate USB camera
-
-Tune only after recording the measured model times and checking temperatures/CPU load. For a lower-load run, increase the periods, for example `--seg-period 0.35 --traffic-period 1.2 --plate-period 3.0 --dms-period 0.35`.
-
-## Important limitations
-
-- The road-camera preview and model overlays are integrated, but this is not yet an ADAS decision/fusion layer. It does not calculate TTC or issue vehicle-control commands.
-- Drowsiness uses an EAR threshold and time-based closed-eye persistence based on the existing ONNX face detector/mesh pipeline; camera placement and threshold still need live validation.
-- Model files were excluded from the uploaded source archive. The script was syntax-checked, but actual inference and camera performance must be verified on the Pi with its local weights.
+It opens its own camera, loads the parking model, and exits with `Q`. Do not
+run it alongside the integrated app on the same CSI camera.

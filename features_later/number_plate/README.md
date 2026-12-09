@@ -5,7 +5,7 @@ This package is adapted from the uploaded `final.ipynb` and its YOLO checkpoint.
 ## Files
 
 - `number_plate_module.py`: live-frame detector and OCR module.
-- `weights/numberplate_best.pt`: uploaded YOLOv8 plate detector.
+- `weights/numberplate_best.pt`: YOLOv8 plate detector.
 
 ## Notebook logic retained
 
@@ -36,7 +36,7 @@ EasyOCR may download its English recognition model the first time the reader is 
 After installation, run the package smoke test:
 
 ```bash
-./venv/bin/python number_plate/check_number_plate.py
+PYTHONPATH=. ./venv/bin/python -m features_later.number_plate.check_number_plate
 ```
 
 This verifies loading and a dummy-frame cycle; it does not measure recognition accuracy.
@@ -46,10 +46,10 @@ This verifies loading and a dummy-frame cycle; it does not measure recognition a
 The module deliberately does not open `/dev/video*` or create a second Picamera2 instance. Call it with the BGR frame already captured by the road-facing camera.
 
 ```python
-from number_plate.number_plate_module import NumberPlateRecognizer
+from features_later.number_plate.number_plate_module import NumberPlateRecognizer
 
 plate_reader = NumberPlateRecognizer(
-    model_path="number_plate/weights/numberplate_best.pt",
+    model_path="features_later/number_plate/weights/numberplate_best.pt",
     confidence=0.15,
     imgsz=960,
     frame_interval=15,

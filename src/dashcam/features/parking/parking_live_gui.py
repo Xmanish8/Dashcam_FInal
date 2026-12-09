@@ -254,10 +254,11 @@ def main() -> int:
         print("ERROR: --infer-every must be at least 1")
         return 2
 
-    model_path = Path(__file__).resolve().parent / "yolov8n.pt"
+    project_root = Path(__file__).resolve().parents[4]
+    model_path = project_root / "assets" / "models" / "parking" / "yolov8n.pt"
     if not model_path.is_file():
         print(f"ERROR: YOLO weights not found: {model_path}")
-        print("Keep yolov8n.pt in the same parking folder as this script.")
+        print("Keep the parking weights at assets/models/parking/yolov8n.pt.")
         return 2
 
     print("Loading YOLOv8n on CPU...")
