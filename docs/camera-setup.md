@@ -1,35 +1,44 @@
 # Camera setup
 
-## Road-facing CSI camera
+## CSI capture service
 
-The integrated prototype creates one `Picamera2` instance for its road-facing
-CSI camera. It requests a 640×480 `RGB888` stream at 25 FPS by default. Camera
-configuration must be tested on the target Raspberry Pi OS/libcamera stack;
-these settings are requests, not a hardware compatibility guarantee.
+The app constructs one CSI capture service. Road Facing and Parking both map to
+that same service, which owns its single `Picamera2` session and publishes only
+the latest frame. Switching between those modes stops the old feature worker
+but does not create another CSI camera owner. CSI access begins only after a
+mode is selected.
 
-Do not launch a standalone CSI-camera diagnostic at the same time as the
-integrated app. The standalone traffic and parking tools create their own camera
-instances and are not coordinated with the app.
+The service requests 640x480 `RGB888`; existing Picamera2/OpenCV code in this
+repository treats these arrays as BGR ordered. Verify this format and color
+interpretation on the target Raspberry Pi OS/libcamera stack.
 
-## Driver-facing USB camera
+Do not launch standalone CSI diagnostics (including the old parking GUI) while
+the integrated app is using the CSI camera. Those tools still create their own
+camera sessions and are not coordinated with the app.
 
-The integrated prototype uses OpenCV V4L2 capture for the driver-facing USB
-camera. Its default device is `/dev/video0`; override it with
-`--driver-device /dev/videoN` if needed. The standalone drowsiness prototype
-uses a camera-index argument and may have a different index convention. Verify
-the actual UVC node on the Pi rather than assuming both scripts select the same
-physical camera.
+## USB capture service
 
-The USB camera must be positioned to see the driver's face. The current drowsy
-state is based on face-mesh eye landmarks and an EAR threshold, not a validated
-driver-monitoring safety system.
+Drive Facing uses the single OpenCV V4L2 service, currently configured for
+camera index 1 (`/dev/video1`), 640x480 MJPG, and a one-frame capture buffer.
+Verify that this index matches the intended UVC camera on the Pi. The service
+owns the handle until the mode is stopped.
 
-## Camera ownership and color
+The current drowsiness models are absent, so the mode reports the required
+paths and does not run inference. The retained standalone DMS code uses face
+landmarks and an EAR threshold; it is not a validated driver-monitoring safety
+system.
 
-Only one process should own a given camera. The parking standalone script
-defaults to CSI and is not integrated into the main application's capture path.
-Sharing the CSI frames and switching modes safely are future integration work.
+## Worker ownership
 
-The integrated app requests `RGB888` and forwards the captured frame to OpenCV
-processing; confirm channel order on the target Pi with a color target before
-relying on the overlays or detector accuracy.
+Capture is performed by camera service threads; feature processing is performed
+by a separate worker thread; OpenCV display and mode switching stay in the GUI
+thread. Each worker reads the latest-frame slot, so old frames are replaced
+rather than queued. A mode transition stops the prior feature worker before
+starting another mode. If shutdown times out, the runtime refuses to start
+another owner for that camera and reports the failure.
+
+The GUI polls thread-safe runtime snapshots to render OFF, STARTING, RUNNING,
+STOPPING, and ERROR states separately from camera and model states. Capture
+rate and feature-worker timing are shown only after a real measurement is
+available. OpenCV HighGUI has no text-entry widget in this interface, so `P`
+is handled as a mode shortcut.

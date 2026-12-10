@@ -9,7 +9,7 @@ for the parking or number-plate model assets.
 | Segmentation alternatives | `assets/models/segmentation/onnx/best.onnx`, `assets/models/segmentation/source/best.pt`, and `assets/models/segmentation/source/best/` | ONNX about 11.46 MiB; PT about 5.20 MiB; extracted checkpoint tree about 5.66 MiB | Reference/alternative exports; not the integrated app's selected model |
 | Traffic lights | `assets/models/traffic_lights/best.onnx` | ONNX about 9.99 MiB | ONNX Runtime CPU |
 | Traffic alternatives | `assets/models/traffic_lights/best.pt`, `best.torchscript`, `ncnn/`, and `weights/yolo26n.pt` | PT about 5.22 MiB; TorchScript about 10.28 MiB; NCNN about 9.90 MiB; extra PT about 5.29 MiB | Retained; not all are used by the app |
-| Parking | `assets/models/parking/yolov8n.pt` | PyTorch about 6.25 MiB | Ultralytics CPU; standalone parking tool only |
+| Parking | `assets/models/parking/yolov8n.pt` | PyTorch about 6.25 MiB | Ultralytics CPU; loaded lazily in Parking mode |
 | Number plate | `features_later/number_plate/weights/numberplate_best.pt` | PyTorch about 5.97 MiB | Ultralytics/PyTorch + EasyOCR; excluded from first integrated app |
 | Drowsiness | `assets/models/drowsiness/` | Required files are absent | DMS cannot initialize until supplied |
 

@@ -11,7 +11,7 @@ Driver-facing USB camera:
 Parking and number-plate recognition remain outside this application.
 
 Run from the repository root with ``PYTHONPATH=src``:
-  QT_QPA_PLATFORM=xcb ./venv/bin/python -m dashcam.app
+  QT_QPA_PLATFORM=xcb ./venv/bin/python tools/standalone/adas_integrated_prototype.py
 
 Keys: q = quit, s = save one annotated screenshot.
 """

@@ -1,43 +1,37 @@
 # Troubleshooting
 
-## App exits because a model is missing
+## Camera view is unavailable
 
-Check `docs/model-assets.md`. The expected DMS ONNX weights are not present in
-this repository. Road-model loading errors are reported by the prototype, but
-actual startup behavior still needs validation on a Pi with the selected model
-files and runtimes.
-
-## Picamera2 cannot initialize
-
-Run the app only on the configured Raspberry Pi camera stack and confirm that
-no other process owns the CSI camera. Do not use the standalone parking or
-traffic camera programs concurrently with the integrated runner.
-
-## USB driver camera cannot open
-
-Check the physical camera and its V4L2 device node, then pass the correct node
-using `--driver-device /dev/videoN`. Device numbering can change between boots
-or when USB devices are added.
+Select a mode to request camera startup. The status panel separates mode state
+from camera and model state and reports camera-open/capture errors. Check the Pi
+CSI/libcamera configuration for Road Facing/Parking, and confirm the configured
+USB camera index for Drive Facing. A failed mode can be reset by selecting its
+active button to stop it, then selecting it again.
 
 ## GUI is unavailable
 
-The current integrated prototype uses OpenCV display windows. In a desktop
-session, use the display environment supported by that Pi OS image. Without a
-desktop display, the app selects headless mode; it does not provide the planned
-button-based GUI in headless mode.
+The shell uses OpenCV HighGUI. Launch it in a graphical desktop session with a
+working display backend. It has no headless mode.
+
+## Feature worker reports an error
+
+Worker initialization and inference errors are reported in the status panel and
+logged. Drive Facing cannot initialize until both ONNX assets listed in
+`docs/model-assets.md` are supplied. Road Facing currently connects only the
+traffic-light detector; lane/vehicle segmentation is not connected. Metrics are
+shown only after the runtime has measurements; unavailable values are not
+replaced with estimates.
+
+## Parking is unavailable or exits
+
+Parking requires the existing Ultralytics runtime and
+`assets/models/parking/yolov8n.pt`. It is loaded only after selecting Parking
+or pressing `P`; exiting returns to Road Facing and releases the worker's model
+reference. Do not run `src/dashcam/features/parking/parking_live_gui.py` beside
+the app because that standalone script opens its own CSI camera.
 
 ## Slow inference or high temperature
 
-The Raspberry Pi 4 is CPU- and thermally constrained. The integrated prototype
-uses a sequential road-model worker, but the DMS worker can run at the same
-time. Reduce requested inference frequency only after measuring the target
-hardware, and monitor temperature and throttling. No performance guarantee is
-made here.
-
-## Parking is not available in the integrated app
-
-This is expected in the current restructuring. The parking implementation is
-preserved as a standalone tool at
-`src/dashcam/features/parking/parking_live_gui.py`; its weights are at
-`assets/models/parking/yolov8n.pt`. The planned GUI button/`P` activation and
-shared CSI-camera behavior are not implemented.
+The worker processes the newest available frame and skips superseded frames,
+but no performance testing has been done on Raspberry Pi hardware. Do not infer
+real-time performance or safety suitability from desktop/static checks.
