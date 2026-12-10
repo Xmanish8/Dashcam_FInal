@@ -106,7 +106,15 @@ class AdasGuiShell:
             image = self._runtime.latest_frame(mode)
             if image is not None:
                 preview = self._fit_frame(image.frame, 504, 344)
-                frame[91:435, 27:533] = preview
+                panel = frame[91:435, 27:533]
+
+                preview = cv2.resize(
+                    preview,
+                    (panel.shape[1], panel.shape[0]),
+                    interpolation=cv2.INTER_AREA
+                )
+
+                panel[:] = preview
                 return
             if snapshot is not None and snapshot.mode_state is ModeState.ERROR:
                 message = "Camera or feature unavailable"

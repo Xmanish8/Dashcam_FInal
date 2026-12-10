@@ -53,7 +53,7 @@ class Picamera2Session:
 class OpenCVCameraSession:
     def __init__(
         self,
-        device: int = 1,
+        device: int = 0,
         width: int = 640,
         height: int = 480,
     ) -> None:

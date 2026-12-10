@@ -19,7 +19,7 @@ camera sessions and are not coordinated with the app.
 ## USB capture service
 
 Drive Facing uses the single OpenCV V4L2 service, currently configured for
-camera index 1 (`/dev/video1`), 640x480 MJPG, and a one-frame capture buffer.
+camera index 0 (`/dev/video1`), 640x480 MJPG, and a one-frame capture buffer.
 Verify that this index matches the intended UVC camera on the Pi. The service
 owns the handle until the mode is stopped.
 
