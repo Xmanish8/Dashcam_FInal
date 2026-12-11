@@ -73,3 +73,7 @@ secrets.*
 # face-mesh weights and project-specific model directories.
 venv~*/
 /patch_dms_processor.py
+/tools/patches/backups/
+/tools/patches/patch_fullscreen_gui.py
+/tools/patches/install_mobile_dashboard.py
+/tools/patches/patch_lane_ncnn.py

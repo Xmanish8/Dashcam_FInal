@@ -10,10 +10,14 @@ import numpy as np
 from ..runtime import FEATURE_MODES, ModeRuntime, ModeSnapshot, ModeState
 from .controller import ModeController
 from .state import GuiState, Screen
+from ..mobile.server import MobileDashboardServer
 
 WINDOW_NAME = "Raspberry Pi ADAS Dashcam"
 WIDTH = 800
 HEIGHT = 480
+# FULLSCREEN_1024X600_V1: logical canvas is scaled to this display.
+DISPLAY_WIDTH = 1024
+DISPLAY_HEIGHT = 600
 BACKGROUND = (25, 30, 36)
 PANEL = (39, 47, 56)
 TEXT = (242, 245, 248)
@@ -197,7 +201,7 @@ class AdasGuiShell:
                 )
         if mode is not None and mode is Screen.ROAD_FACING:
             cv2.putText(
-                frame, "Segmentation: unavailable",
+                frame, "Lane overlay: status shown on camera preview",
                 (x, HEIGHT - 45), cv2.FONT_HERSHEY_SIMPLEX,
                 0.34, MUTED, 1, cv2.LINE_AA,
             )
@@ -228,6 +232,9 @@ class AdasGuiShell:
     def _on_mouse(self, event: int, x: int, y: int, _flags: int, _data: object) -> None:
         if event != cv2.EVENT_LBUTTONUP:
             return
+        # Convert fullscreen display coordinates to logical canvas coordinates.
+        x = int(x * WIDTH / DISPLAY_WIDTH)
+        y = int(y * HEIGHT / DISPLAY_HEIGHT)
         for button in self._buttons:
             if button.contains(x, y):
                 self._activate(button.mode)
@@ -237,17 +244,40 @@ class AdasGuiShell:
         return self._controller.handle_key(key)
 
     def run(self) -> None:
+        mobile_server = None
         try:
+            try:
+                mobile_server = MobileDashboardServer(self._runtime)
+                mobile_server.start()
+            except Exception as exc:
+                print(
+                    f"[ADAS MOBILE] Dashboard could not start: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+                mobile_server = None
+
             cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
-            cv2.resizeWindow(WINDOW_NAME, WIDTH, HEIGHT)
+            cv2.setWindowProperty(
+                WINDOW_NAME, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN
+            )
             cv2.setMouseCallback(WINDOW_NAME, self._on_mouse)
             while not self._closed:
-                cv2.imshow(WINDOW_NAME, self._render())
+                logical_frame = self._render()
+                fullscreen_frame = cv2.resize(
+                    logical_frame,
+                    (DISPLAY_WIDTH, DISPLAY_HEIGHT),
+                    interpolation=cv2.INTER_LINEAR,
+                )
+                cv2.imshow(WINDOW_NAME, fullscreen_frame)
                 if cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1:
                     break
                 self._closed = not self._handle_key(cv2.waitKey(30) & 0xFF)
         finally:
             try:
-                self._runtime.shutdown()
+                if mobile_server is not None:
+                    mobile_server.stop()
             finally:
-                cv2.destroyAllWindows()
+                try:
+                    self._runtime.shutdown()
+                finally:
+                    cv2.destroyAllWindows()

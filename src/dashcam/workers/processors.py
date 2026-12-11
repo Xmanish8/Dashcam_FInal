@@ -9,43 +9,182 @@ from types import SimpleNamespace
 import numpy as np
 
 
+
 class RoadProcessor:
-    """Reuse the traffic-light ONNX detector on service-owned CSI frames."""
+    # LANE_NCNN_ADAPTER_V1
+    """Traffic-light and NCNN lane-segmentation adapter for shared CSI frames."""
 
     def __init__(self, project_root: Path) -> None:
+        import time
         import cv2
+        import ncnn
         from ..features.road.traffic_lights import traffic_sign_pi4_onnx_prod
+        from ..features.road.segmentation import adas_native_ncnn_optimized as segmentation
 
         self._cv2 = cv2
-        model_path = (
+        self._time = time
+        self._runner = traffic_sign_pi4_onnx_prod
+        self._detector = None
+        self._segmentation = segmentation
+        self._seg_net = None
+        self._traffic_detections = []
+        self._lane_payload = []
+        self._segmentation_error = None
+        self._next_traffic = 0.0
+        self._next_segmentation = 0.0
+        self._traffic_period = 0.15
+        self._segmentation_period = 0.25
+        self._segmentation_ms = 0.0
+
+        traffic_model = (
             project_root / "assets" / "models" / "traffic_lights" / "best.onnx"
         )
-        if not model_path.is_file():
-            raise FileNotFoundError(f"Traffic-light model is missing: {model_path}")
-        self._runner = traffic_sign_pi4_onnx_prod
-        self._detector = self._runner.Detector(model_path)
+        if not traffic_model.is_file():
+            raise FileNotFoundError(f"Traffic-light model is missing: {traffic_model}")
+        self._detector = self._runner.Detector(traffic_model)
+
+        # Reuse the existing standalone model helpers without starting another camera
+        # or multiprocessing capture pipeline.
+        segmentation.ncnn = ncnn
+
+        model_dir = Path(segmentation.NCNN_DIR)
+        param_path = model_dir / "model.ncnn.param"
+        bin_path = model_dir / "model.ncnn.bin"
+        missing = [str(path) for path in (param_path, bin_path) if not path.is_file()]
+        if missing:
+            self._segmentation_error = "Missing NCNN model file(s): " + ", ".join(missing)
+            return
+
+        try:
+            net = ncnn.Net()
+            net.opt.use_vulkan_compute = False
+            # Two threads balance lane inference with the traffic-light detector.
+            net.opt.num_threads = 2
+            if hasattr(net.opt, "use_winograd_convolution"):
+                net.opt.use_winograd_convolution = True
+
+            result = net.load_param(str(param_path))
+            if result != 0:
+                raise RuntimeError(f"NCNN load_param failed: {result}")
+            result = net.load_model(str(bin_path))
+            if result != 0:
+                raise RuntimeError(f"NCNN load_model failed: {result}")
+
+            probe_frame = np.zeros((480, 640, 3), dtype=np.uint8)
+            probe_input, _ = segmentation.make_ncnn_input(probe_frame)
+            extractor = net.create_extractor()
+            extractor.input("in0", probe_input)
+            ret0, _ = extractor.extract("out0")
+            ret1, _ = extractor.extract("out1")
+            if ret0 != 0 or ret1 != 0:
+                raise RuntimeError(
+                    f"NCNN warmup extraction failed: out0={ret0}, out1={ret1}"
+                )
+
+            self._seg_net = net
+            self._segmentation_error = None
+        except Exception as exc:
+            self._seg_net = None
+            self._segmentation_error = f"{type(exc).__name__}: {exc}"
+
+    def _infer_lanes(self, frame: np.ndarray) -> None:
+        started = self._time.perf_counter()
+        input_mat, letterbox_meta = self._segmentation.make_ncnn_input(frame)
+        extractor = self._seg_net.create_extractor()
+        extractor.input("in0", input_mat)
+        ret0, out0 = extractor.extract("out0")
+        ret1, out1 = extractor.extract("out1")
+        if ret0 != 0 or ret1 != 0:
+            raise RuntimeError(f"NCNN extraction failed: out0={ret0}, out1={ret1}")
+        self._lane_payload = self._segmentation.decode_yolo_segmentation_fast(
+            out0, out1, frame.shape, letterbox_meta
+        )
+        self._segmentation_ms = (
+            self._time.perf_counter() - started
+        ) * 1000.0
 
     def process(self, frame: np.ndarray) -> np.ndarray:
         cv2 = self._cv2
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        detections, _ = self._detector.infer(rgb)
+        now = self._time.monotonic()
+
+        # Limit inference frequency; the worker still publishes the latest frame.
+        if now >= self._next_traffic:
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            self._traffic_detections, _ = self._detector.infer(rgb)
+            self._next_traffic = now + self._traffic_period
+
+        if self._seg_net is not None and now >= self._next_segmentation:
+            try:
+                self._infer_lanes(frame)
+                self._segmentation_error = None
+            except Exception as exc:
+                self._lane_payload = []
+                self._segmentation_error = f"{type(exc).__name__}: {exc}"
+            self._next_segmentation = now + self._segmentation_period
+
         output = frame.copy()
-        self._runner.draw(output, detections)
+        self._runner.draw(output, self._traffic_detections)
+
+        lane_fill = output.copy()
+        lane_items = []
+        object_items = []
+        class_names = self._segmentation.class_names
+        class_colors = self._segmentation.class_colors
+        lane_classes = set(self._segmentation.LANE_CLASSES)
+
+        for class_id, points, score in self._lane_payload:
+            class_id = int(class_id)
+            polygon = np.asarray(points, dtype=np.int32).reshape(-1, 1, 2)
+            if len(polygon) < 3:
+                continue
+            color = class_colors.get(class_id, (255, 255, 255))
+            if class_id in lane_classes:
+                cv2.fillPoly(lane_fill, [polygon], color)
+                lane_items.append((class_id, polygon, float(score), color))
+            else:
+                object_items.append((class_id, polygon, float(score), color))
+
+        if lane_items:
+            output = cv2.addWeighted(lane_fill, 0.28, output, 0.72, 0.0)
+
+        for class_id, polygon, score, color in lane_items + object_items:
+            cv2.polylines(output, [polygon], True, color, 2, cv2.LINE_AA)
+            x = int(np.min(polygon[:, 0, 0]))
+            y = max(18, int(np.min(polygon[:, 0, 1])) - 6)
+            label = f"{class_names.get(class_id, str(class_id))} {score:.2f}"
+            cv2.putText(
+                output, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
+                0.45, color, 1, cv2.LINE_AA
+            )
+
+        if self._segmentation_error:
+            lane_status = "LANE NCNN ERROR: " + self._segmentation_error
+            lane_color = (0, 0, 255)
+        elif self._seg_net is None:
+            lane_status = "LANE NCNN UNAVAILABLE"
+            lane_color = (0, 165, 255)
+        else:
+            lane_count = sum(
+                1 for item in self._lane_payload if int(item[0]) in lane_classes
+            )
+            lane_status = (
+                f"LANE NCNN ACTIVE | masks: {lane_count} | "
+                f"{self._segmentation_ms:.0f} ms"
+            )
+            lane_color = (0, 255, 0)
+
         cv2.putText(
-            output,
-            "Traffic lights active; segmentation is not connected",
-            (10, 24),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.48,
-            (0, 255, 255),
-            1,
-            cv2.LINE_AA,
+            output, lane_status[:105], (10, 24),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.46, lane_color, 1, cv2.LINE_AA
         )
         return output
 
     def close(self) -> None:
-        del self._detector
-        del self._runner
+        self._detector = None
+        self._seg_net = None
+        self._segmentation = None
+        self._runner = None
+        gc.collect()
 
 
 class DrowsinessProcessor:
